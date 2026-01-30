@@ -1,0 +1,1362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Third Bracket</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap');
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #1a1a1a;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    font-family: 'VT323', monospace;
+    overflow: hidden;
+  }
+  canvas {
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    cursor: default;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" width="960" height="640"></canvas>
+<script>
+// ============================================================
+// THIRD BRACKET - An Open Mic Booking Simulator
+// In the style of Papers, Please
+// ============================================================
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+// ---- PALETTE (muted, Papers Please inspired) ----
+const PAL = {
+  bg:        '#2c2a2e',
+  desk:      '#5c4a3a',
+  deskLight: '#6e5a48',
+  deskDark:  '#4a3a2c',
+  paper:     '#d4c8a8',
+  paperDark: '#b8a880',
+  paperLine: '#a09070',
+  ink:       '#2a2420',
+  inkLight:  '#4a4038',
+  red:       '#8b3030',
+  redLight:  '#a84040',
+  green:     '#3a6b3a',
+  greenLight:'#4a8b4a',
+  blue:      '#3a4a6b',
+  blueLight: '#4a5a8b',
+  gold:      '#b89030',
+  goldLight: '#d0a840',
+  wall:      '#3a3830',
+  wallLight: '#4a4840',
+  queue:     '#282628',
+  stamp1:    '#6b2020',
+  stamp2:    '#20506b',
+  stamp3:    '#506b20',
+  white:     '#e8e0d0',
+  black:     '#1a1818',
+  gray:      '#6a6460',
+  grayLight: '#8a8480',
+  highlight: '#f0e8c0',
+  shadow:    'rgba(0,0,0,0.3)',
+};
+
+// ---- GAME STATE ----
+let state = 'title'; // title, intro, playing, reviewing, summary
+let clock = 0;
+let nightTime = 120; // seconds per night
+let timeLeft = nightTime;
+let lastTimestamp = 0;
+let comedianQueue = [];
+let currentComedian = null;
+let documentSlideX = -400;
+let documentVisible = false;
+let brackets = { first: [], second: [], third: [] };
+let bracketLimits = { first: 6, second: 6, third: Infinity };
+let stampAnimation = null;
+let stampResult = null;
+let showScore = 0;
+let nightNumber = 1;
+let totalNights = 3;
+let hoverButton = null;
+let rulebookOpen = false;
+let rulebookPage = 0;
+let transitionAlpha = 0;
+let transitionDir = 0;
+let transitionCallback = null;
+let flashMessage = null;
+let flashTimer = 0;
+let comedianLeaving = false;
+let comedianLeaveTimer = 0;
+let summaryStats = null;
+let introStep = 0;
+let introTimer = 0;
+let titlePulse = 0;
+let queueVisual = [];
+let deskItems = [];
+let mouseX = 0, mouseY = 0;
+let mouseDown = false;
+let mouseClicked = false;
+let nightScores = [];
+let dragItem = null;
+let returnedComedians = 0;
+
+// ---- COMEDIAN TYPE DEFINITIONS ----
+const COMEDIAN_TYPES = [
+  {
+    id: 'psycho',
+    name: 'Psycho Off The Street',
+    tier: 1,
+    quality: -2,
+    color: '#8b4040',
+    description: 'Unhinged individual with no comedy experience',
+    traits: ['No headshot', 'Handwritten on napkin', 'No credits', 'Smells like bus station'],
+    docStyle: 'messy',
+  },
+  {
+    id: 'openmic',
+    name: 'Open Mic Rat',
+    tier: 2,
+    quality: 0,
+    color: '#7b6b40',
+    description: 'Regular open mic performer, mediocre material',
+    traits: ['Blurry headshot', 'Lists open mics as credits', '"5 years experience"', 'Owns a ring light'],
+    docStyle: 'basic',
+  },
+  {
+    id: 'friend',
+    name: 'Your Friend',
+    tier: 3,
+    quality: 1,
+    color: '#5b7b50',
+    description: 'A personal friend. Decent but not great.',
+    traits: ['Texts you directly', 'Says "I got new stuff"', 'Photo is a selfie', 'References inside jokes'],
+    docStyle: 'casual',
+  },
+  {
+    id: 'dropin',
+    name: 'Comedian Dropping In',
+    tier: 4,
+    quality: 3,
+    color: '#4a6a8b',
+    description: 'Established comedian looking for stage time',
+    traits: ['Professional headshot', 'TV/podcast credits', 'Agent contact info', 'Clean formatting'],
+    docStyle: 'professional',
+  },
+  {
+    id: 'lewis',
+    name: 'Lewis Dowell',
+    tier: 5,
+    quality: 5,
+    color: '#9b8530',
+    description: 'THE Lewis Dowell. Comedy legend.',
+    traits: ['Gold-bordered document', 'Extensive credits', 'Personal note', 'Unmistakable presence'],
+    docStyle: 'legendary',
+  },
+];
+
+// ---- NAME GENERATORS ----
+const FIRST_NAMES = ['Mike','Dave','Sarah','Jen','Rick','Tony','Lisa','Pat','Chris','Sam','Alex','Jordan','Terry','Casey','Drew','Bobby','Eddie','Maria','Frankie','Lou'];
+const LAST_NAMES = ['Johnson','Smith','Garcia','Williams','Brown','Davis','Martinez','Wilson','Taylor','Anderson','Jones','Miller','Thomas','White','Harris','Clark','Lewis','Robinson','Young','King'];
+const PSYCHO_NAMES = ['Crazy Eddie','The Truth','Streetwise Phil','Bus Stop Gary','Manic Mike','Yelling Yvonne','Conspiracy Carl','Dumpster Dan','Rambling Rose','Sidewalk Sam'];
+
+const OPEN_MIC_VENUES = ['The Chuckle Hut','Giggles Bar','Comedy Cellar Basement','Laugh Lounge','Ha Ha Cafe','The Funny Bone','Open Mic Mondays at TGI Fridays','Applebees Comedy Night'];
+const TV_CREDITS = ['Late Show with Colbert','Comedy Central Half Hour','Netflix Special','HBO Comedy Hour','Tonight Show','Conan','Jimmy Kimmel Live','Last Comic Standing'];
+const PODCAST_CREDITS = ['Kill Tony','Your Moms House','Bad Friends','Tigerbelly','Comedy Bang Bang','WTF with Marc Maron'];
+
+function randomFrom(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+function randomInt(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
+function shuffle(arr) { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i+1)); [arr[i],arr[j]] = [arr[j],arr[i]]; } return arr; }
+
+// Seeded random for stable per-frame visual details
+function seededRandom(seed) {
+  let s = seed;
+  return function() {
+    s = (s * 16807 + 0) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+}
+function seededInt(rng, min, max) { return Math.floor(rng() * (max - min + 1)) + min; }
+
+// ---- GENERATE COMEDIAN ----
+function generateComedian(type) {
+  const t = COMEDIAN_TYPES.find(c => c.id === type);
+  let name, doc;
+
+  switch(type) {
+    case 'psycho':
+      name = randomFrom(PSYCHO_NAMES);
+      doc = {
+        name: name,
+        headshot: 'none',
+        bio: randomFrom([
+          'I got TRUTHS the people NEED to hear',
+          'Been doing comedy since the voices told me',
+          'I killed at my cousins funeral (not comedy)',
+          'The government doesnt want you to hear my set',
+          'I have a podcast (its just me yelling in a parking lot)',
+        ]),
+        credits: randomFrom([
+          'Yelled at an Arbys',
+          'Performed at a bus stop (unsolicited)',
+          'Made a cop laugh (while being detained)',
+          'YouTube video (12 views, 8 are me)',
+          '',
+        ]),
+        format: 'napkin',
+        yearsExp: randomFrom(['???','all my life','since birth','N/A','THE BEGINNING']),
+        contactInfo: randomFrom(['dont have a phone','meet me behind the Wendys','I will find you','[illegible scrawl]']),
+      };
+      break;
+    case 'openmic':
+      name = randomFrom(FIRST_NAMES) + ' ' + randomFrom(LAST_NAMES);
+      doc = {
+        name: name,
+        headshot: 'blurry',
+        bio: randomFrom([
+          'Up and coming comedian grinding the scene',
+          'Comedy is my passion and my life',
+          'Bringing the funny since ' + (2020 + randomInt(0,4)),
+          'I have a tight 5 (its actually 11 minutes)',
+          'Host of my own open mic at ' + randomFrom(OPEN_MIC_VENUES),
+        ]),
+        credits: randomFrom(OPEN_MIC_VENUES) + ' (' + randomInt(15,200) + ' times)',
+        format: 'printed_basic',
+        yearsExp: randomInt(1,5) + ' years',
+        contactInfo: name.toLowerCase().replace(' ','.') + '@gmail.com',
+      };
+      break;
+    case 'friend':
+      name = randomFrom(FIRST_NAMES);
+      doc = {
+        name: name,
+        headshot: 'selfie',
+        bio: randomFrom([
+          'Hey its me! I got new stuff I swear',
+          'You said I could have a spot remember?',
+          'Bro just put me up Im working on something',
+          'I promise I wont do the crowd work bit again',
+          'Remember that time at Dennys? Put me on!',
+        ]),
+        credits: randomFrom([
+          'Your birthday party (2023)',
+          'That one show you let me do',
+          'Group chat says Im funny',
+          'Made you laugh that one time at brunch',
+          'My instagram reels get likes',
+        ]),
+        format: 'text_message',
+        yearsExp: 'we go way back',
+        contactInfo: 'You have my number lol',
+      };
+      break;
+    case 'dropin':
+      name = randomFrom(FIRST_NAMES) + ' ' + randomFrom(LAST_NAMES);
+      doc = {
+        name: name,
+        headshot: 'professional',
+        bio: 'Touring comedian and comedy writer. Currently on the "' + randomFrom(['Laugh Track','No Filter','Raw & Real','Stand Up Stand Out','Comedy Unplugged']) + '" tour.',
+        credits: randomFrom(TV_CREDITS) + ', ' + randomFrom(PODCAST_CREDITS) + ', ' + randomInt(2,8) + ' specials',
+        format: 'professional',
+        yearsExp: randomInt(8,20) + ' years',
+        contactInfo: 'Agent: ' + randomFrom(FIRST_NAMES) + ' at ' + randomFrom(['CAA','WME','UTA','ICM']) + ' | ' + name.toLowerCase().replace(' ','') + '.com',
+      };
+      break;
+    case 'lewis':
+      name = 'Lewis Dowell';
+      doc = {
+        name: name,
+        headshot: 'legendary',
+        bio: 'THE Lewis Dowell. You know who I am.',
+        credits: 'Everything. All of them. You\'ve seen them.',
+        format: 'gold',
+        yearsExp: 'Transcendent',
+        contactInfo: 'Lewis doesn\'t contact you. You are contacted.',
+      };
+      break;
+  }
+
+  return { type: t, doc, assignedBracket: null };
+}
+
+// ---- GENERATE NIGHT QUEUE ----
+function generateNightQueue(night) {
+  let queue = [];
+  // Night 1: easier, more obvious types
+  // Night 2: mixed
+  // Night 3: harder, more deceptive
+
+  let counts;
+  switch(night) {
+    case 1:
+      counts = { psycho: 3, openmic: 4, friend: 2, dropin: 2, lewis: 1 };
+      break;
+    case 2:
+      counts = { psycho: 4, openmic: 5, friend: 3, dropin: 3, lewis: 1 };
+      break;
+    case 3:
+      counts = { psycho: 5, openmic: 6, friend: 4, dropin: 3, lewis: 1 };
+      break;
+    default:
+      counts = { psycho: 3, openmic: 4, friend: 2, dropin: 2, lewis: 1 };
+  }
+
+  for (let [type, count] of Object.entries(counts)) {
+    for (let i = 0; i < count; i++) {
+      queue.push(generateComedian(type));
+    }
+  }
+
+  return shuffle(queue);
+}
+
+// ---- BUTTON DEFINITIONS ----
+function getButtons() {
+  let buttons = [];
+
+  if (state === 'title') {
+    buttons.push({ id: 'start', x: 380, y: 420, w: 200, h: 50, text: 'BEGIN NIGHT', color: PAL.green, hoverColor: PAL.greenLight });
+  }
+
+  if (state === 'playing' && documentVisible && !stampAnimation && !comedianLeaving) {
+    // Bracket stamp buttons
+    const bx = 620, by = 400;
+    if (brackets.first.length < bracketLimits.first) {
+      buttons.push({ id: 'stamp1', x: bx, y: by, w: 150, h: 40, text: 'FIRST BRACKET', color: PAL.stamp1, hoverColor: '#8b3030' });
+    }
+    if (brackets.second.length < bracketLimits.second) {
+      buttons.push({ id: 'stamp2', x: bx, y: by + 50, w: 150, h: 40, text: 'SECOND BRACKET', color: PAL.stamp2, hoverColor: '#3060ab' });
+    }
+    buttons.push({ id: 'stamp3', x: bx, y: by + 100, w: 150, h: 40, text: 'THIRD BRACKET', color: PAL.stamp3, hoverColor: '#60ab30' });
+
+    // Reject button
+    buttons.push({ id: 'reject', x: bx, y: by + 160, w: 150, h: 40, text: 'REJECT', color: PAL.red, hoverColor: PAL.redLight });
+
+    // Rulebook toggle
+    buttons.push({ id: 'rulebook', x: 20, y: 590, w: 130, h: 36, text: 'RULEBOOK', color: PAL.blue, hoverColor: PAL.blueLight });
+  }
+
+  if (state === 'playing' && rulebookOpen) {
+    buttons.push({ id: 'closebook', x: 355, y: 520, w: 110, h: 35, text: 'CLOSE', color: PAL.red, hoverColor: PAL.redLight });
+  }
+
+  if (state === 'summary') {
+    if (nightNumber < totalNights) {
+      buttons.push({ id: 'nextnight', x: 380, y: 560, w: 200, h: 50, text: 'NEXT NIGHT', color: PAL.green, hoverColor: PAL.greenLight });
+    } else {
+      buttons.push({ id: 'final', x: 380, y: 560, w: 200, h: 50, text: 'FINAL REPORT', color: PAL.gold, hoverColor: PAL.goldLight });
+    }
+  }
+
+  if (state === 'reviewing') {
+    buttons.push({ id: 'seesummary', x: 380, y: 560, w: 200, h: 50, text: 'SEE RESULTS', color: PAL.green, hoverColor: PAL.greenLight });
+  }
+
+  if (state === 'final') {
+    buttons.push({ id: 'restart', x: 380, y: 560, w: 200, h: 50, text: 'PLAY AGAIN', color: PAL.green, hoverColor: PAL.greenLight });
+  }
+
+  return buttons;
+}
+
+// ---- SCORING ----
+function scoreNight() {
+  let score = 0;
+  let details = { first: [], second: [], third: [], rejected: 0 };
+
+  // First bracket: best comedians should go here (quality * 3)
+  brackets.first.forEach(c => {
+    let pts = c.type.quality * 3;
+    score += pts;
+    details.first.push({ name: c.doc.name, type: c.type.name, quality: c.type.quality, pts });
+  });
+
+  // Second bracket: good comedians (quality * 2)
+  brackets.second.forEach(c => {
+    let pts = c.type.quality * 2;
+    score += pts;
+    details.second.push({ name: c.doc.name, type: c.type.name, quality: c.type.quality, pts });
+  });
+
+  // Third bracket: anyone (quality * 1)
+  brackets.third.forEach(c => {
+    let pts = c.type.quality * 1;
+    score += pts;
+    details.third.push({ name: c.doc.name, type: c.type.name, quality: c.type.quality, pts });
+  });
+
+  // Bonus for correct placement
+  // Lewis in first bracket = huge bonus
+  brackets.first.forEach(c => { if (c.type.id === 'lewis') score += 10; });
+  // Drop-in in first or second = bonus
+  brackets.first.forEach(c => { if (c.type.id === 'dropin') score += 3; });
+  brackets.second.forEach(c => { if (c.type.id === 'dropin') score += 2; });
+
+  // Penalty for psychos in first bracket
+  brackets.first.forEach(c => { if (c.type.id === 'psycho') score -= 5; });
+  brackets.second.forEach(c => { if (c.type.id === 'psycho') score -= 3; });
+
+  let total = brackets.first.length + brackets.second.length + brackets.third.length;
+
+  return { score, details, total };
+}
+
+function getShowRating(totalScore) {
+  if (totalScore >= 80) return { text: 'LEGENDARY SHOW', grade: 'S', color: PAL.gold };
+  if (totalScore >= 55) return { text: 'GREAT SHOW', grade: 'A', color: PAL.greenLight };
+  if (totalScore >= 35) return { text: 'GOOD SHOW', grade: 'B', color: PAL.green };
+  if (totalScore >= 15) return { text: 'DECENT SHOW', grade: 'C', color: PAL.blueLight };
+  if (totalScore >= 0) return { text: 'MEDIOCRE SHOW', grade: 'D', color: PAL.grayLight };
+  return { text: 'DISASTER', grade: 'F', color: PAL.red };
+}
+
+// ---- DRAWING HELPERS ----
+function drawPixelRect(x, y, w, h, color, borderColor) {
+  ctx.fillStyle = color;
+  ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+  if (borderColor) {
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(Math.round(x)+1, Math.round(y)+1, Math.round(w)-2, Math.round(h)-2);
+  }
+}
+
+function drawText(text, x, y, size, color, align, maxWidth) {
+  ctx.font = size + 'px VT323';
+  ctx.fillStyle = color || PAL.ink;
+  ctx.textAlign = align || 'left';
+  ctx.textBaseline = 'top';
+  if (maxWidth) {
+    ctx.fillText(text, Math.round(x), Math.round(y), maxWidth);
+  } else {
+    ctx.fillText(text, Math.round(x), Math.round(y));
+  }
+}
+
+function drawPixelBorder(x, y, w, h, color, thickness) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = thickness || 2;
+  ctx.strokeRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+}
+
+function drawButton(btn) {
+  let isHover = hoverButton === btn.id;
+  let col = isHover ? btn.hoverColor : btn.color;
+  drawPixelRect(btn.x, btn.y, btn.w, btn.h, col, PAL.black);
+  // Inner highlight
+  if (isHover) {
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    ctx.fillRect(btn.x+2, btn.y+2, btn.w-4, btn.h/2);
+  }
+  drawText(btn.text, btn.x + btn.w/2, btn.y + btn.h/2 - 10, 20, PAL.white, 'center');
+}
+
+function drawShadow(x, y, w, h) {
+  ctx.fillStyle = PAL.shadow;
+  ctx.fillRect(x+3, y+3, w, h);
+}
+
+// ---- PIXEL ART HEADSHOT ----
+function drawHeadshot(x, y, w, h, style, seed) {
+  let rng = seededRandom(seed || 42);
+  drawPixelRect(x, y, w, h, '#888', PAL.inkLight);
+
+  switch(style) {
+    case 'none':
+      // No photo - just a scribble
+      drawText('NO', x + w/2, y + 10, 16, PAL.red, 'center');
+      drawText('PHOTO', x + w/2, y + 26, 16, PAL.red, 'center');
+      // Draw X
+      ctx.strokeStyle = PAL.red;
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x+5,y+5); ctx.lineTo(x+w-5,y+h-5); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x+w-5,y+5); ctx.lineTo(x+5,y+h-5); ctx.stroke();
+      break;
+    case 'blurry':
+      // Blurry photo - fuzzy face shape
+      ctx.fillStyle = '#b89878';
+      ctx.fillRect(x+15, y+8, 30, 35);
+      ctx.fillStyle = '#a08868';
+      ctx.fillRect(x+20, y+12, 20, 20);
+      // Blur effect (seeded so it doesn't flicker)
+      ctx.fillStyle = 'rgba(100,90,80,0.4)';
+      for(let i = 0; i < 8; i++) {
+        ctx.fillRect(x + seededInt(rng,5,45), y + seededInt(rng,5,45), seededInt(rng,5,15), seededInt(rng,3,8));
+      }
+      drawText('BLURRY', x + w/2, y + h - 16, 12, PAL.red, 'center');
+      break;
+    case 'selfie':
+      // Selfie - casual, visible arm
+      ctx.fillStyle = '#c8a888';
+      ctx.fillRect(x+18, y+10, 26, 30);
+      ctx.fillStyle = '#705840';
+      ctx.fillRect(x+22, y+14, 8, 4); // eyes
+      ctx.fillRect(x+32, y+14, 8, 4);
+      ctx.fillStyle = '#b08868';
+      ctx.fillRect(x+26, y+24, 10, 4); // smile
+      // Arm holding phone
+      ctx.fillStyle = '#c8a888';
+      ctx.fillRect(x+2, y+35, 15, 8);
+      drawText(':)', x + w - 15, y + 5, 14, PAL.ink, 'left');
+      break;
+    case 'professional':
+      // Professional headshot
+      ctx.fillStyle = '#404040';
+      ctx.fillRect(x+2, y+2, w-4, h-4);
+      // Nice background gradient
+      ctx.fillStyle = '#505560';
+      ctx.fillRect(x+4, y+4, w-8, h-8);
+      // Face
+      ctx.fillStyle = '#c8a888';
+      ctx.fillRect(x+17, y+8, 28, 32);
+      // Hair
+      ctx.fillStyle = '#3a2a1a';
+      ctx.fillRect(x+16, y+6, 30, 8);
+      // Eyes
+      ctx.fillStyle = '#2a2a2a';
+      ctx.fillRect(x+22, y+18, 6, 4);
+      ctx.fillRect(x+34, y+18, 6, 4);
+      // Smile
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(x+26, y+28, 10, 3);
+      // Suit
+      ctx.fillStyle = '#2a2a3a';
+      ctx.fillRect(x+14, y+40, 34, 12);
+      break;
+    case 'legendary':
+      // Gold framed masterpiece
+      ctx.fillStyle = PAL.gold;
+      ctx.fillRect(x+1, y+1, w-2, h-2);
+      ctx.fillStyle = '#1a1a2a';
+      ctx.fillRect(x+4, y+4, w-8, h-8);
+      // Radiant face
+      ctx.fillStyle = '#d4b888';
+      ctx.fillRect(x+17, y+10, 28, 30);
+      // Crown
+      ctx.fillStyle = PAL.gold;
+      ctx.fillRect(x+18, y+4, 26, 8);
+      ctx.fillRect(x+22, y+1, 4, 6);
+      ctx.fillRect(x+30, y+1, 4, 6);
+      ctx.fillRect(x+38, y+1, 4, 6);
+      // Eyes (stars)
+      ctx.fillStyle = PAL.gold;
+      ctx.fillRect(x+22, y+20, 6, 4);
+      ctx.fillRect(x+34, y+20, 6, 4);
+      // Confident smile
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(x+25, y+30, 12, 3);
+      // Glow effect
+      ctx.fillStyle = 'rgba(184,144,48,0.2)';
+      ctx.fillRect(x-3, y-3, w+6, h+6);
+      break;
+  }
+}
+
+// ---- DRAW DOCUMENT ----
+function drawDocument(comedian, x, y) {
+  const doc = comedian.doc;
+  const type = comedian.type;
+  let dw = 320, dh = 350;
+  // Stable seed from comedian name
+  let nameSeed = 1;
+  for (let i = 0; i < doc.name.length; i++) nameSeed = (nameSeed * 31 + doc.name.charCodeAt(i)) & 0x7fffffff;
+  let rng = seededRandom(nameSeed);
+
+  // Document background based on format
+  let paperColor = PAL.paper;
+  let borderColor = PAL.paperDark;
+
+  switch(doc.format) {
+    case 'napkin':
+      paperColor = '#e8dcc8';
+      borderColor = '#c8b8a0';
+      break;
+    case 'text_message':
+      paperColor = '#d8e8d8';
+      borderColor = '#a8c8a8';
+      break;
+    case 'gold':
+      paperColor = '#e8d898';
+      borderColor = PAL.gold;
+      break;
+    case 'professional':
+      paperColor = '#f0ece8';
+      borderColor = '#a0a0a0';
+      break;
+  }
+
+  // Shadow
+  drawShadow(x, y, dw, dh);
+
+  // Paper
+  drawPixelRect(x, y, dw, dh, paperColor, borderColor);
+
+  // Gold border for Lewis
+  if (doc.format === 'gold') {
+    drawPixelBorder(x+3, y+3, dw-6, dh-6, PAL.gold, 3);
+    drawPixelBorder(x+7, y+7, dw-14, dh-14, PAL.goldLight, 1);
+  }
+
+  // Header
+  if (doc.format === 'napkin') {
+    // Crumpled napkin look (seeded so it doesn't flicker)
+    ctx.strokeStyle = '#c8b8a0';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 5; i++) {
+      ctx.beginPath();
+      ctx.moveTo(x + seededInt(rng,10, dw-10), y + seededInt(rng,10, dh-10));
+      ctx.lineTo(x + seededInt(rng,10, dw-10), y + seededInt(rng,10, dh-10));
+      ctx.stroke();
+    }
+    drawText('COMEDIAN APPLICATION', x + dw/2, y + 10, 18, PAL.inkLight, 'center');
+    drawText('(written on a napkin)', x + dw/2, y + 28, 14, PAL.gray, 'center');
+  } else if (doc.format === 'text_message') {
+    drawPixelRect(x+10, y+8, dw-20, 30, '#b8d8b8');
+    drawText('iMessage from: ' + doc.name, x + 20, y + 14, 18, PAL.ink);
+  } else if (doc.format === 'gold') {
+    drawText('* OFFICIAL CREDENTIALS *', x + dw/2, y + 12, 22, '#6a5010', 'center');
+    drawPixelRect(x+20, y+34, dw-40, 2, PAL.gold);
+  } else {
+    drawText('COMEDIAN APPLICATION', x + dw/2, y + 10, 20, PAL.ink, 'center');
+    drawPixelRect(x+20, y+32, dw-40, 2, PAL.paperLine);
+  }
+
+  // Headshot
+  let hx = x + 20, hy = y + 50;
+  drawHeadshot(hx, hy, 60, 55, doc.headshot, nameSeed + 7);
+
+  // Name
+  let nameSize = doc.format === 'gold' ? 24 : 20;
+  drawText(doc.name, x + 90, y + 52, nameSize, PAL.ink);
+
+  // Experience
+  drawText('Exp: ' + doc.yearsExp, x + 90, y + 76, 16, PAL.inkLight);
+
+  // Bio section
+  drawText('BIO:', x + 20, y + 118, 16, PAL.gray);
+  wrapText(doc.bio, x + 20, y + 136, dw - 40, 18, 16, PAL.ink);
+
+  // Credits section
+  drawText('CREDITS:', x + 20, y + 200, 16, PAL.gray);
+  wrapText(doc.credits || 'None listed', x + 20, y + 218, dw - 40, 18, 16, PAL.ink);
+
+  // Contact
+  drawText('CONTACT:', x + 20, y + 275, 16, PAL.gray);
+  wrapText(doc.contactInfo, x + 20, y + 293, dw - 40, 18, 14, PAL.inkLight);
+
+  // Stamp overlay if assigned
+  if (comedian.assignedBracket) {
+    drawStampOnDoc(x, y, dw, dh, comedian.assignedBracket);
+  }
+}
+
+function wrapText(text, x, y, maxWidth, lineHeight, fontSize, color) {
+  ctx.font = fontSize + 'px VT323';
+  ctx.fillStyle = color;
+  ctx.textAlign = 'left';
+  let words = text.split(' ');
+  let line = '';
+  let cy = y;
+  for (let w of words) {
+    let test = line + w + ' ';
+    if (ctx.measureText(test).width > maxWidth && line !== '') {
+      ctx.fillText(line.trim(), Math.round(x), Math.round(cy));
+      line = w + ' ';
+      cy += lineHeight;
+    } else {
+      line = test;
+    }
+  }
+  ctx.fillText(line.trim(), Math.round(x), Math.round(cy));
+}
+
+function drawStampOnDoc(x, y, dw, dh, bracket) {
+  let stampText, stampColor;
+  switch(bracket) {
+    case 'first': stampText = 'FIRST BRACKET'; stampColor = 'rgba(107,32,32,0.7)'; break;
+    case 'second': stampText = 'SECOND BRACKET'; stampColor = 'rgba(32,80,107,0.7)'; break;
+    case 'third': stampText = 'THIRD BRACKET'; stampColor = 'rgba(80,107,32,0.7)'; break;
+    case 'rejected': stampText = 'REJECTED'; stampColor = 'rgba(140,20,20,0.8)'; break;
+  }
+
+  ctx.save();
+  ctx.translate(x + dw/2, y + dh/2);
+  ctx.rotate(-0.2);
+
+  let sw = 200, sh = 60;
+  ctx.fillStyle = stampColor;
+  ctx.fillRect(-sw/2, -sh/2, sw, sh);
+  ctx.strokeStyle = stampColor;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(-sw/2-4, -sh/2-4, sw+8, sh+8);
+
+  ctx.font = '28px VT323';
+  ctx.fillStyle = 'rgba(255,255,255,0.9)';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(stampText, 0, 0);
+
+  ctx.restore();
+}
+
+// ---- DRAW SCENES ----
+function drawTitle() {
+  // Dark background
+  ctx.fillStyle = PAL.bg;
+  ctx.fillRect(0, 0, 960, 640);
+
+  // Spotlight effect
+  let grd = ctx.createRadialGradient(480, 250, 50, 480, 250, 350);
+  grd.addColorStop(0, 'rgba(80,70,50,0.3)');
+  grd.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = grd;
+  ctx.fillRect(0, 0, 960, 640);
+
+  // Title
+  titlePulse += 0.02;
+  let pulse = Math.sin(titlePulse) * 0.1 + 0.9;
+
+  drawText('THIRD BRACKET', 480, 120, 56, PAL.paper, 'center');
+  drawText('~~~~~~~~~~~~~', 480, 170, 32, PAL.paperDark, 'center');
+
+  // Subtitle
+  drawText('An Open Mic Booking Simulator', 480, 210, 24, PAL.gray, 'center');
+
+  // Desk illustration
+  drawPixelRect(280, 280, 400, 100, PAL.desk, PAL.deskDark);
+  drawPixelRect(290, 290, 120, 40, PAL.paper, PAL.paperDark);
+  drawPixelRect(430, 295, 80, 30, PAL.stamp1);
+  drawPixelRect(520, 295, 80, 30, PAL.stamp2);
+
+  // Queue silhouettes
+  for (let i = 0; i < 6; i++) {
+    let sx = 350 + i * 50;
+    let sy = 400 - i * 2;
+    ctx.fillStyle = `rgba(60,55,50,${0.8 - i * 0.1})`;
+    ctx.fillRect(sx, sy, 20, 30);
+    ctx.fillRect(sx+3, sy-12, 14, 14);
+  }
+
+  // Instructions
+  drawText('Book comedians. Fill brackets. Have a good show.', 480, 390, 20, PAL.grayLight, 'center');
+
+  // Draw button
+  getButtons().forEach(drawButton);
+}
+
+function drawDesk() {
+  // Wall
+  ctx.fillStyle = PAL.wall;
+  ctx.fillRect(0, 0, 960, 200);
+  // Wall texture
+  for (let wx = 0; wx < 960; wx += 48) {
+    for (let wy = 0; wy < 200; wy += 24) {
+      ctx.fillStyle = (wx/48 + wy/24) % 2 === 0 ? PAL.wall : PAL.wallLight;
+      ctx.fillRect(wx, wy, 48, 24);
+    }
+  }
+
+  // Clock
+  drawPixelRect(440, 20, 80, 40, '#3a3228', PAL.black);
+  let mins = Math.floor(timeLeft / 60);
+  let secs = Math.floor(timeLeft % 60);
+  let timeStr = mins + ':' + (secs < 10 ? '0' : '') + secs;
+  let timeColor = timeLeft < 30 ? PAL.red : timeLeft < 60 ? PAL.gold : PAL.green;
+  drawText(timeStr, 480, 28, 28, timeColor, 'center');
+  drawText('TIME LEFT', 480, 8, 12, PAL.gray, 'center');
+
+  // Queue counter
+  drawPixelRect(800, 20, 140, 40, '#3a3228', PAL.black);
+  drawText('IN LINE: ' + comedianQueue.length, 870, 28, 22, PAL.white, 'center');
+  drawText('QUEUE', 870, 8, 12, PAL.gray, 'center');
+
+  // Night counter
+  drawPixelRect(20, 20, 120, 40, '#3a3228', PAL.black);
+  drawText('NIGHT ' + nightNumber + '/' + totalNights, 80, 28, 22, PAL.white, 'center');
+
+  // Queue area (top left)
+  drawPixelRect(0, 70, 960, 130, PAL.queue);
+  // Draw waiting comedians as silhouettes
+  let queueShow = Math.min(comedianQueue.length, 12);
+  for (let i = 0; i < queueShow; i++) {
+    let qx = 780 - i * 60;
+    let qy = 100;
+    let alpha = Math.max(0.3, 1 - i * 0.07);
+    ctx.fillStyle = `rgba(70,65,60,${alpha})`;
+    ctx.fillRect(qx, qy + 15, 30, 50);
+    ctx.fillRect(qx + 5, qy, 20, 20);
+    // Fidgeting animation
+    let fidget = Math.sin(clock * 2 + i * 1.5) * 2;
+    ctx.fillRect(qx + 5, qy + fidget, 20, 20);
+  }
+  if (comedianQueue.length > 12) {
+    drawText('+' + (comedianQueue.length - 12) + ' more...', 100, 130, 16, PAL.grayLight, 'left');
+  }
+
+  // Desk surface
+  drawPixelRect(0, 200, 960, 440, PAL.desk);
+  // Desk edge highlight
+  drawPixelRect(0, 200, 960, 4, PAL.deskLight);
+  // Wood grain
+  for (let i = 0; i < 15; i++) {
+    ctx.fillStyle = 'rgba(0,0,0,0.03)';
+    ctx.fillRect(0, 220 + i * 28, 960, 2);
+  }
+
+  // Bracket list (left side)
+  drawBracketList();
+
+  // Document area (center)
+  if (documentVisible && currentComedian) {
+    drawDocument(currentComedian, documentSlideX, 220);
+  }
+
+  // Stamp buttons (right side)
+  if (documentVisible && !stampAnimation && !comedianLeaving) {
+    drawPixelRect(610, 380, 170, 230, PAL.deskDark, PAL.black);
+    drawText('ASSIGN TO:', 695, 386, 16, PAL.paper, 'center');
+    getButtons().forEach(b => {
+      if (b.id.startsWith('stamp') || b.id === 'reject') drawButton(b);
+    });
+  }
+
+  // Stamp animation
+  if (stampAnimation) {
+    drawStampAnimation();
+  }
+
+  // Rulebook button
+  getButtons().filter(b => b.id === 'rulebook').forEach(drawButton);
+
+  // Rulebook overlay
+  if (rulebookOpen) {
+    drawRulebook();
+  }
+
+  // Flash message
+  if (flashMessage && flashTimer > 0) {
+    let alpha = Math.min(1, flashTimer / 0.5);
+    ctx.fillStyle = `rgba(0,0,0,${alpha * 0.7})`;
+    ctx.fillRect(300, 300, 360, 50);
+    drawText(flashMessage, 480, 312, 22, PAL.white, 'center');
+  }
+}
+
+function drawBracketList() {
+  let lx = 20, ly = 218, lw = 200, lh = 390;
+
+  drawShadow(lx, ly, lw, lh);
+  drawPixelRect(lx, ly, lw, lh, PAL.paper, PAL.paperDark);
+
+  drawText('TONIGHT\'S LINEUP', lx + lw/2, ly + 8, 18, PAL.ink, 'center');
+  drawPixelRect(lx+10, ly+28, lw-20, 2, PAL.paperLine);
+
+  // First bracket
+  let sy = ly + 36;
+  drawText('FIRST BRACKET (6)', lx + 10, sy, 16, PAL.stamp1);
+  for (let i = 0; i < 6; i++) {
+    let name = brackets.first[i] ? brackets.first[i].doc.name : '________________';
+    let col = brackets.first[i] ? PAL.ink : PAL.paperLine;
+    drawText((i+1) + '. ' + name, lx + 14, sy + 18 + i * 17, 14, col, 'left', lw - 28);
+  }
+
+  // Second bracket
+  sy += 130;
+  drawText('SECOND BRACKET (6)', lx + 10, sy, 16, PAL.stamp2);
+  for (let i = 0; i < 6; i++) {
+    let name = brackets.second[i] ? brackets.second[i].doc.name : '________________';
+    let col = brackets.second[i] ? PAL.ink : PAL.paperLine;
+    drawText((i+1) + '. ' + name, lx + 14, sy + 18 + i * 17, 14, col, 'left', lw - 28);
+  }
+
+  // Third bracket
+  sy += 130;
+  drawText('THIRD BRACKET (\u221E)', lx + 10, sy, 16, PAL.stamp3);
+  let thirdShow = Math.min(brackets.third.length + 1, 6);
+  for (let i = 0; i < thirdShow; i++) {
+    let name = brackets.third[i] ? brackets.third[i].doc.name : '________________';
+    let col = brackets.third[i] ? PAL.ink : PAL.paperLine;
+    drawText((i+1) + '. ' + name, lx + 14, sy + 18 + i * 17, 14, col, 'left', lw - 28);
+  }
+  if (brackets.third.length > 5) {
+    drawText('...and ' + (brackets.third.length - 5) + ' more', lx + 14, sy + 18 + 6 * 17, 13, PAL.gray);
+  }
+}
+
+function drawRulebook() {
+  // Overlay
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(0, 0, 960, 640);
+
+  let rx = 180, ry = 80, rw = 600, rh = 460;
+  drawShadow(rx, ry, rw, rh);
+  drawPixelRect(rx, ry, rw, rh, '#e8dcc0', PAL.deskDark);
+  drawPixelBorder(rx+5, ry+5, rw-10, rh-10, PAL.paperDark, 2);
+
+  drawText('COORDINATOR\'S RULEBOOK', rx + rw/2, ry + 15, 26, PAL.ink, 'center');
+  drawPixelRect(rx+20, ry+42, rw-40, 2, PAL.paperLine);
+
+  let ty = ry + 55;
+  drawText('HOW TO IDENTIFY COMEDIAN TYPES:', rx + 30, ty, 20, PAL.red);
+  ty += 30;
+
+  const rules = [
+    { name: 'PSYCHO OFF THE STREET', color: '#8b4040', signs: [
+      '- NO headshot or photo on application',
+      '- Written on napkin / illegible format',
+      '- Credits: none or absurd (yelled at Arbys)',
+      '- Experience: nonsensical (???, "since birth")',
+      '>> DANGER: Keep out of First/Second bracket! <<'
+    ]},
+    { name: 'OPEN MIC RAT', color: '#7b6b40', signs: [
+      '- Blurry headshot photo',
+      '- Credits: only lists open mic venues',
+      '- Has 1-5 years experience',
+      '- Normal email contact info'
+    ]},
+    { name: 'YOUR FRIEND', color: '#5b7b50', signs: [
+      '- Selfie as headshot',
+      '- Talks to you casually / uses your name',
+      '- Application looks like a text message',
+      '- Credits: personal references only'
+    ]},
+    { name: 'COMEDIAN DROPPING IN', color: '#4a6a8b', signs: [
+      '- Professional headshot (suit, backdrop)',
+      '- TV/podcast credits listed',
+      '- Has an agent, 8+ years experience',
+      '- Professional document format'
+    ]},
+    { name: 'LEWIS DOWELL', color: '#9b8530', signs: [
+      '- GOLD bordered document',
+      '- Crown on headshot, unmistakable',
+      '- THE Lewis Dowell. Book FIRST.',
+      '>> ALWAYS put in First Bracket! <<'
+    ]},
+  ];
+
+  for (let rule of rules) {
+    drawText(rule.name, rx + 30, ty, 17, rule.color);
+    ty += 18;
+    for (let sign of rule.signs) {
+      drawText(sign, rx + 40, ty, 15, PAL.inkLight);
+      ty += 16;
+    }
+    ty += 8;
+  }
+
+  // Close button
+  getButtons().filter(b => b.id === 'closebook').forEach(drawButton);
+}
+
+function drawStampAnimation() {
+  if (!stampAnimation) return;
+  let { timer, bracket } = stampAnimation;
+  let progress = 1 - timer / 0.5;
+
+  // Stamp coming down
+  let stampY = 300 - (1 - progress) * 100;
+  if (progress > 0.5) {
+    stampY = 300;
+    // Impact shake
+    if (progress < 0.6) {
+      stampY += Math.random() * 4 - 2;
+    }
+  }
+
+  let stampColor, stampText;
+  switch(bracket) {
+    case 'first': stampColor = PAL.stamp1; stampText = 'FIRST'; break;
+    case 'second': stampColor = PAL.stamp2; stampText = 'SECOND'; break;
+    case 'third': stampColor = PAL.stamp3; stampText = 'THIRD'; break;
+    case 'rejected': stampColor = PAL.red; stampText = 'REJECTED'; break;
+  }
+
+  // Stamp tool
+  ctx.fillStyle = '#4a4040';
+  ctx.fillRect(440, stampY - 60, 80, 40);
+  ctx.fillStyle = stampColor;
+  ctx.fillRect(435, stampY - 20, 90, 25);
+  drawText(stampText, 480, stampY - 18, 16, PAL.white, 'center');
+}
+
+function drawReviewing() {
+  ctx.fillStyle = PAL.bg;
+  ctx.fillRect(0, 0, 960, 640);
+
+  drawText('NIGHT ' + nightNumber + ' COMPLETE', 480, 60, 36, PAL.paper, 'center');
+  drawText('The show is over. Time to see how it went...', 480, 110, 20, PAL.gray, 'center');
+
+  // Show bracket summary
+  let sx = 100, sy = 160;
+
+  drawText('FIRST BRACKET (' + brackets.first.length + '/6):', sx, sy, 20, PAL.stamp1);
+  brackets.first.forEach((c, i) => {
+    drawText((i+1) + '. ' + c.doc.name + ' (' + c.type.name + ')', sx + 20, sy + 24 + i * 20, 16, PAL.paper);
+  });
+
+  sy += 30 + brackets.first.length * 20 + 10;
+  drawText('SECOND BRACKET (' + brackets.second.length + '/6):', sx, sy, 20, PAL.stamp2);
+  brackets.second.forEach((c, i) => {
+    drawText((i+1) + '. ' + c.doc.name + ' (' + c.type.name + ')', sx + 20, sy + 24 + i * 20, 16, PAL.paper);
+  });
+
+  sy += 30 + brackets.second.length * 20 + 10;
+  drawText('THIRD BRACKET (' + brackets.third.length + '):', sx, sy, 20, PAL.stamp3);
+  brackets.third.forEach((c, i) => {
+    let yy = sy + 24 + i * 20;
+    if (yy < 580) drawText((i+1) + '. ' + c.doc.name + ' (' + c.type.name + ')', sx + 20, yy, 16, PAL.paper);
+  });
+
+  getButtons().forEach(drawButton);
+}
+
+function drawSummary() {
+  ctx.fillStyle = PAL.bg;
+  ctx.fillRect(0, 0, 960, 640);
+
+  if (!summaryStats) return;
+
+  let { score, details, total } = summaryStats;
+  let rating = getShowRating(score);
+
+  drawText('NIGHT ' + nightNumber + ' RESULTS', 480, 30, 32, PAL.paper, 'center');
+
+  // Big rating
+  drawPixelRect(340, 70, 280, 80, PAL.deskDark, PAL.black);
+  drawText(rating.grade, 390, 78, 56, rating.color, 'center');
+  drawText(rating.text, 500, 90, 28, rating.color, 'center');
+  drawText('Score: ' + score + ' pts', 500, 120, 20, PAL.gray, 'center');
+
+  // Bracket breakdowns
+  let sy = 170;
+  function drawBracketSummary(label, entries, color) {
+    drawText(label, 100, sy, 18, color);
+    sy += 22;
+    if (entries.length === 0) {
+      drawText('  (empty)', 120, sy, 15, PAL.gray);
+      sy += 18;
+    }
+    entries.forEach(e => {
+      let qualText = e.quality <= 0 ? '(BAD)' : e.quality <= 1 ? '(OK)' : e.quality <= 3 ? '(GOOD)' : '(AMAZING)';
+      let qualColor = e.quality <= 0 ? PAL.red : e.quality <= 1 ? PAL.grayLight : e.quality <= 3 ? PAL.greenLight : PAL.gold;
+      drawText('  ' + e.name, 120, sy, 15, PAL.paper);
+      drawText(e.type, 400, sy, 15, PAL.grayLight);
+      drawText(qualText + ' ' + (e.pts >= 0 ? '+' : '') + e.pts + 'pts', 650, sy, 15, qualColor);
+      sy += 18;
+    });
+    sy += 8;
+  }
+
+  drawBracketSummary('FIRST BRACKET:', details.first, PAL.stamp1);
+  drawBracketSummary('SECOND BRACKET:', details.second, PAL.stamp2);
+  drawBracketSummary('THIRD BRACKET:', details.third, PAL.stamp3);
+
+  // Total booked
+  drawText('Total comedians booked: ' + total, 100, sy, 16, PAL.gray);
+  drawText('Comedians still in line: ' + comedianQueue.length, 100, sy + 20, 16, PAL.gray);
+
+  getButtons().forEach(drawButton);
+}
+
+function drawFinalReport() {
+  ctx.fillStyle = PAL.bg;
+  ctx.fillRect(0, 0, 960, 640);
+
+  drawText('FINAL PERFORMANCE REVIEW', 480, 40, 36, PAL.paper, 'center');
+  drawPixelRect(200, 75, 560, 3, PAL.paperDark);
+
+  let totalScore = nightScores.reduce((a,b) => a+b, 0);
+  let rating = getShowRating(totalScore);
+
+  // Night by night
+  let sy = 100;
+  nightScores.forEach((s, i) => {
+    let r = getShowRating(s);
+    drawText('Night ' + (i+1) + ':  ' + r.grade + ' - ' + r.text + ' (' + s + ' pts)', 200, sy, 22, r.color);
+    sy += 35;
+  });
+
+  sy += 20;
+  drawPixelRect(200, sy, 560, 3, PAL.paperDark);
+  sy += 15;
+
+  drawText('OVERALL: ' + rating.grade, 480, sy, 48, rating.color, 'center');
+  sy += 55;
+  drawText('"' + rating.text + '"', 480, sy, 28, rating.color, 'center');
+  sy += 40;
+  drawText('Total Score: ' + totalScore + ' pts', 480, sy, 22, PAL.gray, 'center');
+
+  sy += 50;
+  // Flavor text
+  let flavorText;
+  if (totalScore >= 200) flavorText = 'You are the greatest open mic coordinator of all time.';
+  else if (totalScore >= 140) flavorText = 'The comedy scene respects your booking skills.';
+  else if (totalScore >= 80) flavorText = 'A solid run. The comedians appreciate you.';
+  else if (totalScore >= 30) flavorText = 'It could have been worse. Some people laughed.';
+  else flavorText = 'The venue owner wants to have a word with you...';
+
+  drawText(flavorText, 480, sy, 18, PAL.grayLight, 'center');
+
+  getButtons().forEach(drawButton);
+}
+
+// ---- GAME LOGIC ----
+function startNight() {
+  brackets = { first: [], second: [], third: [] };
+  comedianQueue = generateNightQueue(nightNumber);
+  currentComedian = null;
+  documentVisible = false;
+  documentSlideX = -400;
+  timeLeft = nightTime;
+  rulebookOpen = false;
+  stampAnimation = null;
+  flashMessage = null;
+  comedianLeaving = false;
+  summaryStats = null;
+  returnedComedians = 0;
+  state = 'playing';
+  nextComedian();
+}
+
+function nextComedian() {
+  if (comedianQueue.length === 0 || timeLeft <= 0) {
+    endNight();
+    return;
+  }
+
+  currentComedian = comedianQueue.shift();
+  documentVisible = true;
+  documentSlideX = -400;
+  comedianLeaving = false;
+}
+
+function assignBracket(bracket) {
+  if (!currentComedian || stampAnimation || comedianLeaving) return;
+
+  if (bracket === 'first' && brackets.first.length >= 6) {
+    flashMessage = 'FIRST BRACKET IS FULL!';
+    flashTimer = 2;
+    return;
+  }
+  if (bracket === 'second' && brackets.second.length >= 6) {
+    flashMessage = 'SECOND BRACKET IS FULL!';
+    flashTimer = 2;
+    return;
+  }
+
+  // Start stamp animation
+  stampAnimation = { timer: 0.5, bracket };
+  stampResult = bracket;
+}
+
+function rejectComedian() {
+  if (!currentComedian || stampAnimation || comedianLeaving) return;
+  stampAnimation = { timer: 0.5, bracket: 'rejected' };
+  stampResult = 'rejected';
+}
+
+function finishStamp() {
+  if (stampResult === 'rejected') {
+    currentComedian.assignedBracket = 'rejected';
+  } else {
+    currentComedian.assignedBracket = stampResult;
+    brackets[stampResult].push(currentComedian);
+  }
+
+  stampAnimation = null;
+  stampResult = null;
+  comedianLeaving = true;
+  comedianLeaveTimer = 0.6;
+}
+
+function endNight() {
+  state = 'reviewing';
+  summaryStats = scoreNight();
+}
+
+// ---- INPUT HANDLING ----
+canvas.addEventListener('mousemove', (e) => {
+  let rect = canvas.getBoundingClientRect();
+  let scaleX = canvas.width / rect.width;
+  let scaleY = canvas.height / rect.height;
+  mouseX = (e.clientX - rect.left) * scaleX;
+  mouseY = (e.clientY - rect.top) * scaleY;
+
+  // Update hover
+  hoverButton = null;
+  let buttons = getButtons();
+  for (let b of buttons) {
+    if (mouseX >= b.x && mouseX <= b.x + b.w && mouseY >= b.y && mouseY <= b.y + b.h) {
+      hoverButton = b.id;
+      canvas.style.cursor = 'pointer';
+      return;
+    }
+  }
+  canvas.style.cursor = 'default';
+});
+
+canvas.addEventListener('mousedown', (e) => {
+  mouseDown = true;
+  mouseClicked = true;
+
+  let buttons = getButtons();
+  for (let b of buttons) {
+    if (mouseX >= b.x && mouseX <= b.x + b.w && mouseY >= b.y && mouseY <= b.y + b.h) {
+      handleButtonClick(b.id);
+      return;
+    }
+  }
+});
+
+canvas.addEventListener('mouseup', () => { mouseDown = false; });
+
+function handleButtonClick(id) {
+  switch(id) {
+    case 'start':
+      nightNumber = 1;
+      nightScores = [];
+      startNight();
+      break;
+    case 'stamp1':
+      assignBracket('first');
+      break;
+    case 'stamp2':
+      assignBracket('second');
+      break;
+    case 'stamp3':
+      assignBracket('third');
+      break;
+    case 'reject':
+      rejectComedian();
+      break;
+    case 'rulebook':
+      rulebookOpen = !rulebookOpen;
+      break;
+    case 'closebook':
+      rulebookOpen = false;
+      break;
+    case 'seesummary':
+      state = 'summary';
+      nightScores.push(summaryStats.score);
+      break;
+    case 'nextnight':
+      nightNumber++;
+      startNight();
+      break;
+    case 'final':
+      state = 'final';
+      break;
+    case 'restart':
+      state = 'title';
+      nightNumber = 1;
+      nightScores = [];
+      break;
+  }
+}
+
+// ---- MAIN LOOP ----
+function update(dt) {
+  clock += dt;
+
+  if (state === 'playing') {
+    // Timer countdown
+    timeLeft -= dt;
+    if (timeLeft <= 0) {
+      timeLeft = 0;
+      if (!stampAnimation && !comedianLeaving) {
+        endNight();
+      }
+    }
+
+    // Slide document in
+    if (documentVisible && documentSlideX < 240) {
+      documentSlideX += 800 * dt;
+      if (documentSlideX > 240) documentSlideX = 240;
+    }
+
+    // Stamp animation
+    if (stampAnimation) {
+      stampAnimation.timer -= dt;
+      if (stampAnimation.timer <= 0) {
+        finishStamp();
+      }
+    }
+
+    // Comedian leaving
+    if (comedianLeaving) {
+      comedianLeaveTimer -= dt;
+      documentSlideX += 600 * dt;
+      if (comedianLeaveTimer <= 0) {
+        comedianLeaving = false;
+        documentVisible = false;
+        nextComedian();
+      }
+    }
+
+    // Flash message
+    if (flashTimer > 0) {
+      flashTimer -= dt;
+      if (flashTimer <= 0) flashMessage = null;
+    }
+  }
+
+  // Title animation
+  if (state === 'title') {
+    titlePulse += dt;
+  }
+}
+
+function render() {
+  ctx.clearRect(0, 0, 960, 640);
+
+  switch(state) {
+    case 'title':
+      drawTitle();
+      break;
+    case 'playing':
+      drawDesk();
+      break;
+    case 'reviewing':
+      drawReviewing();
+      break;
+    case 'summary':
+      drawSummary();
+      break;
+    case 'final':
+      drawFinalReport();
+      break;
+  }
+}
+
+function gameLoop(timestamp) {
+  let dt = lastTimestamp ? (timestamp - lastTimestamp) / 1000 : 0;
+  dt = Math.min(dt, 0.1); // Cap delta
+  lastTimestamp = timestamp;
+
+  update(dt);
+  render();
+
+  requestAnimationFrame(gameLoop);
+}
+
+// ---- FONT LOADING & START ----
+// Fallback if Google Fonts doesn't load
+document.fonts.ready.then(() => {
+  requestAnimationFrame(gameLoop);
+}).catch(() => {
+  requestAnimationFrame(gameLoop);
+});
+
+// Start even if fonts timeout
+setTimeout(() => {
+  if (!lastTimestamp) requestAnimationFrame(gameLoop);
+}, 1000);
+</script>
+</body>
+</html>
